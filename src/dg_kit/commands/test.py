@@ -10,12 +10,10 @@ import logging
 from typing import Any, List
 
 
-from pathlib import Path
 from dg_kit.base.enums import ConventionRuleSeverity
 from dg_kit.base.dataclasses.convention import ConventionBreach
 from dg_kit.base.convention import Convention, ConventionValidator
-from dg_kit.commands.common import parse_physical_model
-from dg_kit.integrations.odm.parser import ODMVersionedProjectParser
+from dg_kit.commands.common import parse_odm_project, parse_physical_model
 
 
 logger = logging.getLogger(__name__)
@@ -39,12 +37,9 @@ def run(
 
     issues: List[ConventionBreach] = []
 
-    odm_project_path = Path(config.get("logical_model", {}).get("path"))
-
     PM = parse_physical_model(config)
 
-    odm_project = ODMVersionedProjectParser(odm_project_path=odm_project_path)
-    odm_project.parse_version(config["version"], PM)
+    odm_project = parse_odm_project(config, PM)
     LM = odm_project.get_model(config["version"])
 
     convention = Convention(config["name"], convention_config)

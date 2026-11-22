@@ -7,6 +7,7 @@ from typing import Any
 
 from dg_kit.base.physical_model import PhysicalModel
 from dg_kit.integrations.dbt.parser import DBTParser
+from dg_kit.integrations.odm.parser import ODMVersionedProjectParser
 
 
 def parse_physical_model(config: dict[str, Any]) -> PhysicalModel:
@@ -29,3 +30,25 @@ def parse_physical_model(config: dict[str, Any]) -> PhysicalModel:
         ignore=pm_config.get("ignore"),
     )
     return dbt_parser.parse_pm()
+
+
+def parse_odm_project(
+    config: dict[str, Any], PM: PhysicalModel
+) -> ODMVersionedProjectParser:
+    """Parse the configured logical model version against a physical model.
+
+    The returned parser holds the logical model (``get_model``), the business
+    information (``get_bi``) and the parsing issues of ``config["version"]``.
+
+    :param config: Project configuration with model locations and version info.
+    :type config: dict[str, Any]
+    :param PM: Physical model that ``pm_map`` references resolve against.
+    :type PM: PhysicalModel
+    :returns: ODM project parser with the configured version parsed.
+    :rtype: ODMVersionedProjectParser
+    """
+    odm_project = ODMVersionedProjectParser(
+        odm_project_path=Path(config.get("logical_model", {}).get("path"))
+    )
+    odm_project.parse_version(config["version"], PM)
+    return odm_project

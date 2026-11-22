@@ -14,8 +14,10 @@ from typing import Any
 
 import yaml
 
-from dg_kit.commands import test
-from dg_kit.commands.data_catalog import pull, sync
+from dg_kit.export.formats import EXPORT_FORMATS
+
+# Command modules are imported when their command runs, so commands that do not
+# use Notion work without the optional notion-client dependency.
 
 DEFAULT_CONFIG_FILE = "dg_kit.yml"
 LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")
@@ -82,6 +84,28 @@ def build_parser() -> argparse.ArgumentParser:
         help="Path to convention YAML config. Defaults to ./dg_kit.convention.yml.",
     )
 
+    # dg_kit export --format yaml --output ./model.yaml
+    export_parser = command_parser.add_parser(
+        "export",
+        help="Export the logical model, physical model and business information.",
+    )
+    export_parser.add_argument(
+        "--format",
+        dest="export_format",
+        choices=sorted(EXPORT_FORMATS),
+        default="yaml",
+        help="Export format. Defaults to yaml.",
+    )
+    export_parser.add_argument(
+        "-o",
+        "--output",
+        default=None,
+        help=(
+            "Output file. Defaults to ./dg_kit_export.<extension>; "
+            "use '-' to write to stdout."
+        ),
+    )
+
     # dg_kit data-catalog pull/sync
     data_catalog = command_parser.add_parser(
         "data-catalog", help="Data catalog commands"
@@ -110,13 +134,26 @@ def main(argv: list[str] | None = None) -> int:
     _configure_logging(args.log_level)
 
     if args.command == "test":
+        from dg_kit.commands import test
+
         convention_config = _load_config(args.convention)
         sys_exit_status = test.run(config, convention_config)
 
+    elif args.command == "export":
+        from dg_kit.commands import export
+
+        sys_exit_status = export.run(
+            config, export_format=args.export_format, output=args.output
+        )
+
     elif args.command == "data-catalog":
         if args.data_catalog_command == "pull":
+            from dg_kit.commands.data_catalog import pull
+
             sys_exit_status = pull.run(config)
         elif args.data_catalog_command == "sync":
+            from dg_kit.commands.data_catalog import sync
+
             sys_exit_status = sync.run(config)
 
     return sys_exit_status

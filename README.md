@@ -9,6 +9,7 @@ automation, and metadata synchronization workflows.
 - Parse physical metadata from dbt projects.
 - Parse logical and business metadata from Oracle Data Modeler exports.
 - Validate model consistency with YAML-driven convention rules.
+- Export the logical model, physical model and business information to files (YAML).
 - Synchronize a data catalog with a Notion data source.
 
 ## Requirements
@@ -41,18 +42,21 @@ uv sync --group dev
 The package exposes a CLI entrypoint:
 
 ```bash
-dg_kit <command> --config ./dg_kit.yml
+dg_kit [--config ./dg_kit.yml] [--log-level LEVEL] <command> [options]
 ```
+
+Global options go before the command; `--config` defaults to `./dg_kit.yml`.
 
 Supported commands:
 
 - `test` validates LM/PM consistency and convention rules.
-- `sync` syncs the local model to the remote data catalog.
-- `pull` pulls the remote data catalog into a local checkpoint.
+- `export` writes the logical model, physical model and business information to a file.
+- `data-catalog sync` syncs the local model to the remote data catalog.
+- `data-catalog pull` pulls the remote data catalog into a local checkpoint.
 
-### Environment variables (for `sync` and `pull`)
+### Environment variables (for `data-catalog`)
 
-These commands require:
+The `data-catalog` commands need the `notion` extra and:
 
 ```bash
 export NOTION_TOKEN=...
@@ -69,10 +73,73 @@ $env:DATA_CATALOG_ID="..."
 ### Example commands
 
 ```bash
-dg_kit test --config ./dg_kit.yml --convention ./dg_kit.convention.yml
-dg_kit sync --config ./dg_kit.yml
-dg_kit pull --config ./dg_kit.yml
+dg_kit --config ./dg_kit.yml test --convention ./dg_kit.convention.yml
+dg_kit export --format yaml --output ./model.yaml
+dg_kit export -o -               # write to stdout
+dg_kit data-catalog sync
+dg_kit data-catalog pull
 ```
+
+### Export
+
+`dg_kit export` parses the configured `version` and writes it to one file,
+`./dg_kit_export.<extension>` unless `--output` is given (`-` writes to stdout).
+Available formats: `yaml`.
+
+The file has four sections:
+
+- `metadata`: `name`, `version`, `dg_kit_version`, `export_schema_version`.
+- `logical_model`: `entities`, `attributes`, `identifiers`, `relations` and
+  `dependencies` (an entity depends on an attribute of another entity it references).
+- `physical_model`: `layers`, `tables`, `columns` and `dependencies` (table on table).
+- `business_information`: `teams`, `contacts`, `emails`, `urls`, `documents`.
+
+Every object appears once, with `id`, `nk` and `name`. References between objects
+are ids in fields ending in `_id` or `_ids`; for example `pm_object_ids` lists the
+tables and columns an entity, attribute or relation maps to. Lists are sorted by
+`nk`, so exporting an unchanged model produces an identical file.
+`export_schema_version` increases when the layout changes incompatibly.
+
+```yaml
+metadata:
+  name: sample_project
+  version: v1
+  dg_kit_version: 0.1.10
+  export_schema_version: 1
+logical_model:
+  entities:
+  - id: 8e5c0f6b0a7d4c5e9b1f2a3c4d5e6f70
+    nk: user
+    name: user
+    domain: IAM
+    description: Registered user.
+    source_systems: []
+    responsible_party_ids:
+    - 2b7e151628aed2a6abf7158809cf4f3c
+    document_ids: []
+    pm_object_ids:
+    - 6bc1bee22e409f96e93d7e117393172a
+    created_by: null
+    created_time: null
+  # attributes, identifiers, relations, dependencies
+physical_model:
+  tables:
+  - id: 6bc1bee22e409f96e93d7e117393172a
+    nk: core.dim_users_act
+    name: dim_users_act
+    layer_id: ae2d8a571e03ac9c9eb76fac45af8e51
+  # layers, columns, dependencies
+business_information:
+  teams:
+  - id: 2b7e151628aed2a6abf7158809cf4f3c
+    nk: Data owners
+    name: Data owners
+    contact_ids: []
+  # contacts, emails, urls, documents
+```
+
+To add a format, implement `ExportFormat` in `dg_kit.export.formats` and register
+it in `EXPORT_FORMATS`.
 
 ## Configuration examples
 
