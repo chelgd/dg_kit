@@ -7,15 +7,9 @@ convention rules, and reports validation breaches.
 from __future__ import annotations
 
 import logging
-from typing import Any, List
+from typing import Any
 
-
-from pathlib import Path
-from dg_kit.base.enums import ConventionRuleSeverity
-from dg_kit.base.dataclasses.convention import ConventionBreach
-from dg_kit.base.convention import Convention, ConventionValidator
-from dg_kit.commands.common import parse_physical_model
-from dg_kit.integrations.odm.parser import ODMVersionedProjectParser
+from dg_kit.commands.common import validate_models
 
 
 logger = logging.getLogger(__name__)
@@ -37,30 +31,9 @@ def run(
 
     logger.info("Starting model validation according to convention...")
 
-    issues: List[ConventionBreach] = []
+    _, _, passed = validate_models(config, convention_config)
+    if not passed:
+        return 1
 
-    odm_project_path = Path(config.get("logical_model", {}).get("path"))
-
-    PM = parse_physical_model(config)
-
-    odm_project = ODMVersionedProjectParser(odm_project_path=odm_project_path)
-    odm_project.parse_version(config["version"], PM)
-    LM = odm_project.get_model(config["version"])
-
-    convention = Convention(config["name"], convention_config)
-
-    convention_validator = ConventionValidator(LM, PM, convention)
-    issues += convention_validator.validate()
-    issues += odm_project.parsing_issues[config["version"]]
-
-    sys_exit_status = 0
-
-    for issue in issues:
-        getattr(logger, issue.severity)(issue.message)
-        if issue.severity == ConventionRuleSeverity.ERROR:
-            sys_exit_status = 1
-
-    if sys_exit_status == 0:
-        logger.info("Validation successful")
-
-    return sys_exit_status
+    logger.info("Validation successful")
+    return 0
