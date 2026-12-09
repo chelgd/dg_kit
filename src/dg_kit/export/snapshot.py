@@ -5,7 +5,8 @@ and ``None`` values, so every export format can serialize it without knowing
 dg_kit classes. Each object appears once, in its own section, with ``id``,
 ``nk`` and ``name``; references between objects are ids (fields ending in
 ``_id`` or ``_ids``). Sections are sorted by ``nk`` so exports of the same model
-are identical and diff cleanly.
+are identical and diff cleanly. References into a section that is not exported
+are left out.
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ from typing import Any, Iterable, Mapping
 
 from dg_kit import __version__
 from dg_kit.base.business_information import BusinessInformation
+from dg_kit.base.dataclasses.logical_model import Attribute, Entity, Relation
 from dg_kit.base.logical_model import LogicalModel
 from dg_kit.base.physical_model import PhysicalModel
 
@@ -86,13 +88,33 @@ def _edges(
 
 
 def _physical_model(pm: PhysicalModel) -> dict[str, Any]:
+    def layer_schema_ids(layer_id: str) -> list[str]:
+        schemas = [
+            pm.schemas[schema_id]
+            for schema_id in pm.schema_ids_by_layer_id.get(layer_id, [])
+        ]
+        return _ids(_sorted(schemas))
+
     return {
+        "platform": pm.platform,
         "layers": [
-            _record(layer, is_landing=layer.is_landing)
+            _record(
+                layer,
+                is_landing=layer.is_landing,
+                schema_ids=layer_schema_ids(layer.id),
+                description=layer.description,
+            )
             for layer in _sorted(pm.layers.values())
         ],
+        "schemas": [_record(schema) for schema in _sorted(pm.schemas.values())],
         "tables": [
-            _record(table, layer_id=table.layer_id)
+            _record(
+                table,
+                layer_id=table.layer_id,
+                schema_id=table.schema_id,
+                history_of_table_id=table.history_of_table_id,
+                description=table.description,
+            )
             for table in _sorted(pm.tables.values())
         ],
         "columns": [
@@ -100,6 +122,7 @@ def _physical_model(pm: PhysicalModel) -> dict[str, Any]:
                 column,
                 table_id=column.table_id,
                 layer_id=column.layer_id,
+                schema_id=column.schema_id,
                 data_type=column.data_type,
                 description=column.description,
             )
@@ -113,7 +136,20 @@ def _physical_model(pm: PhysicalModel) -> dict[str, Any]:
     }
 
 
-def _logical_model(lm: LogicalModel) -> dict[str, Any]:
+def _logical_model(
+    lm: LogicalModel, *, include_physical: bool, include_business: bool
+) -> dict[str, Any]:
+    def references(unit: Entity | Attribute | Relation) -> dict[str, list[str]]:
+        # References into a section that is not exported are left out, so an
+        # absent field never reads as "no references".
+        fields = {}
+        if include_business:
+            fields["responsible_party_ids"] = _ids(unit.responsible_parties)
+            fields["document_ids"] = _ids(unit.documents)
+        if include_physical:
+            fields["pm_object_ids"] = _ids(unit.pm_map)
+        return fields
+
     identifiers = [
         identifier
         for entity_identifiers in lm.identifiers_by_entity_id.values()
@@ -127,9 +163,7 @@ def _logical_model(lm: LogicalModel) -> dict[str, Any]:
                 domain=entity.domain,
                 description=entity.description,
                 source_systems=entity.source_systems,
-                responsible_party_ids=_ids(entity.responsible_parties),
-                document_ids=_ids(entity.documents),
-                pm_object_ids=_ids(entity.pm_map),
+                **references(entity),
                 created_by=entity.created_by,
                 created_time=entity.created_time,
             )
@@ -144,9 +178,7 @@ def _logical_model(lm: LogicalModel) -> dict[str, Any]:
                 data_type=attribute.data_type,
                 sensitivity_type=attribute.sensitivity_type,
                 source_systems=attribute.source_systems,
-                responsible_party_ids=_ids(attribute.responsible_parties),
-                document_ids=_ids(attribute.documents),
-                pm_object_ids=_ids(attribute.pm_map),
+                **references(attribute),
                 created_by=attribute.created_by,
                 created_time=attribute.created_time,
             )
@@ -173,9 +205,7 @@ def _logical_model(lm: LogicalModel) -> dict[str, Any]:
                 source_cardinality=relation.source_cardinality,
                 target_cardinality=relation.target_cardinality,
                 source_systems=relation.source_systems,
-                responsible_party_ids=_ids(relation.responsible_parties),
-                document_ids=_ids(relation.documents),
-                pm_object_ids=_ids(relation.pm_map),
+                **references(relation),
                 created_by=relation.created_by,
                 created_time=relation.created_time,
             )
@@ -213,9 +243,9 @@ def _business_information(bi: BusinessInformation) -> dict[str, Any]:
 def build_snapshot(
     name: str,
     version: str,
-    pm: PhysicalModel,
-    lm: LogicalModel,
-    bi: BusinessInformation,
+    pm: PhysicalModel | None,
+    lm: LogicalModel | None,
+    bi: BusinessInformation | None,
 ) -> dict[str, Any]:
     """Build the export snapshot of one model version.
 
@@ -223,24 +253,29 @@ def build_snapshot(
     :type name: str
     :param version: Model version from the configuration.
     :type version: str
-    :param pm: Physical model.
-    :type pm: PhysicalModel
-    :param lm: Logical model parsed against ``pm``.
-    :type lm: LogicalModel
-    :param bi: Business information of the same model version.
-    :type bi: BusinessInformation
-    :returns: Snapshot with ``metadata``, ``logical_model``, ``physical_model``
-        and ``business_information`` sections.
+    :param pm: Physical model, or ``None`` to omit the section.
+    :type pm: PhysicalModel | None
+    :param lm: Logical model, or ``None`` to omit the section.
+    :type lm: LogicalModel | None
+    :param bi: Business information, or ``None`` to omit the section.
+    :type bi: BusinessInformation | None
+    :returns: Snapshot with ``metadata`` and the supplied model sections.
     :rtype: dict[str, Any]
     """
-    return {
+    snapshot: dict[str, Any] = {
         "metadata": {
             "name": _plain(name),
             "version": _plain(version),
             "dg_kit_version": __version__,
             "export_schema_version": EXPORT_SCHEMA_VERSION,
         },
-        "logical_model": _logical_model(lm),
-        "physical_model": _physical_model(pm),
-        "business_information": _business_information(bi),
     }
+    if lm is not None:
+        snapshot["logical_model"] = _logical_model(
+            lm, include_physical=pm is not None, include_business=bi is not None
+        )
+    if pm is not None:
+        snapshot["physical_model"] = _physical_model(pm)
+    if bi is not None:
+        snapshot["business_information"] = _business_information(bi)
+    return snapshot

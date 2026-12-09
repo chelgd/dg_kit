@@ -4,7 +4,7 @@ This module converts ODM XML content into logical, physical, and business
 information models used by ``dg_kit``.
 """
 
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 import xml.etree.ElementTree as ET
 
@@ -142,7 +142,9 @@ class ODMParser:
         if s.endswith(" UTC"):
             s = s[:-4]
         try:
-            return datetime.strptime(s, "%Y-%m-%d %H:%M:%S")
+            return datetime.strptime(s, "%Y-%m-%d %H:%M:%S").replace(
+                tzinfo=timezone.utc
+            )
         except ValueError:
             return None
 
@@ -202,8 +204,8 @@ class ODMParser:
 
     def parse_bi(self) -> BusinessInformation:
         # Documents
-        for seg in self.documents_path.iterdir():
-            for document_xml in seg.iterdir():
+        for seg in sorted(self.documents_path.iterdir()):
+            for document_xml in sorted(seg.iterdir()):
                 xml_root = ET.parse(document_xml).getroot()
 
                 document_dynamic_props = self._parse_dynamic_properties(xml_root)
@@ -219,8 +221,8 @@ class ODMParser:
                 self.BI.all_bi_units_by_odm_id[xml_root.attrib["id"]] = document
 
         # Emails
-        for seg in self.emails_path.iterdir():
-            for email_xml in seg.iterdir():
+        for seg in sorted(self.emails_path.iterdir()):
+            for email_xml in sorted(seg.iterdir()):
                 xml_root = ET.parse(email_xml).getroot()
 
                 email = Email(
@@ -234,8 +236,8 @@ class ODMParser:
                 self.BI.all_bi_units_by_odm_id[xml_root.attrib["id"]] = email
 
         # URLs
-        for seg in self.urls_path.iterdir():
-            for url_xml in seg.iterdir():
+        for seg in sorted(self.urls_path.iterdir()):
+            for url_xml in sorted(seg.iterdir()):
                 xml_root = ET.parse(url_xml).getroot()
 
                 url = Url(
@@ -249,8 +251,8 @@ class ODMParser:
                 self.BI.all_bi_units_by_odm_id[xml_root.attrib["id"]] = url
 
         # Contacts
-        for seg in self.contacts_path.iterdir():
-            for contact_xml in seg.iterdir():
+        for seg in sorted(self.contacts_path.iterdir()):
+            for contact_xml in sorted(seg.iterdir()):
                 xml_root = ET.parse(contact_xml).getroot()
 
                 emails = tuple(
@@ -278,8 +280,8 @@ class ODMParser:
                 self.BI.all_bi_units_by_odm_id[xml_root.attrib["id"]] = contact
 
         # Parties
-        for seg in self.parties_path.iterdir():
-            for party_xml in seg.iterdir():
+        for seg in sorted(self.parties_path.iterdir()):
+            for party_xml in sorted(seg.iterdir()):
                 xml_root = ET.parse(party_xml).getroot()
 
                 contacts = tuple(
@@ -304,8 +306,8 @@ class ODMParser:
     def parse_lm(self) -> LogicalModel:
         dependencies_by_entity_id = {}
         identifier_xml_by_entity_id = {}
-        for seg in self.entites_path.iterdir():
-            for entity_xml in seg.iterdir():
+        for seg in sorted(self.entites_path.iterdir()):
+            for entity_xml in sorted(seg.iterdir()):
                 xml_root = ET.parse(entity_xml).getroot()
 
                 entity_dynamic_props = self._parse_dynamic_properties(xml_root)
@@ -382,11 +384,13 @@ class ODMParser:
                         else tuple()
                     )
 
+                    # Attribute names are unique only within their entity.
+                    attribute_name = attr_xml.attrib.get("name", "")
                     attribute = Attribute(
-                        id=id_generator(attr_xml.attrib["name"]),
-                        nk=attr_xml.attrib["name"],
+                        id=id_generator("attribute", entity.name, attribute_name),
+                        nk=f"{entity.name}.{attribute_name}",
                         entity_id=entity.id,
-                        name=attr_xml.attrib.get("name", ""),
+                        name=attribute_name,
                         data_type=ODMAttributeTypesMapping.get(
                             attr_xml.findtext("./logicalDatatype"),
                             "type missing in mapping",
@@ -415,8 +419,8 @@ class ODMParser:
                     else:
                         identifier_xml_by_entity_id[entity.id] = [ident_xml]
 
-        for seg in self.relations_path.iterdir():
-            for relation_xml in seg.iterdir():
+        for seg in sorted(self.relations_path.iterdir()):
+            for relation_xml in sorted(seg.iterdir()):
                 xml_root = ET.parse(relation_xml).getroot()
 
                 relation_dynamic_props = self._parse_dynamic_properties(xml_root)
@@ -455,8 +459,12 @@ class ODMParser:
                     source_systems=relation_dynamic_props_tuple,
                     responsible_parties=relation_responsible_parties,
                     documents=self._parse_documents(xml_root),
-                    optional_source=xml_root.findtext("optionalSource"),
-                    optional_target=xml_root.findtext("optionalTarget"),
+                    optional_source=self._parse_bool(
+                        xml_root.findtext("optionalSource")
+                    ),
+                    optional_target=self._parse_bool(
+                        xml_root.findtext("optionalTarget")
+                    ),
                     source_cardinality=xml_root.findtext("sourceCardinality"),
                     target_cardinality=xml_root.findtext("targetCardinalityString"),
                     created_by=None,
@@ -482,8 +490,9 @@ class ODMParser:
             entity_id,
             list_of_identifier_xml,
         ) in identifier_xml_by_entity_id.items():
+            entity_name = self.LM.entities[entity_id].name
             for ident_xml in list_of_identifier_xml:
-                name = ident_xml.attrib.get("name")
+                name = ident_xml.attrib.get("name") or ""
                 pk_txt = ident_xml.findtext("./pk")
                 is_pk = pk_txt == "true"
 
@@ -499,9 +508,10 @@ class ODMParser:
                         used_attributes.append(
                             self.LM.all_lm_units_by_odm_id[attr_elem.text]
                         )
+                # Identifier names are unique only within their entity.
                 entity_identifier = EntityIdentifier(
-                    id=id_generator(name),
-                    nk=name,
+                    id=id_generator("identifier", entity_name, name),
+                    nk=f"{entity_name}.{name}",
                     name=name,
                     is_pk=is_pk,
                     entity_id=entity_id,

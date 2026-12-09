@@ -97,6 +97,12 @@ class Convention:
                 dependency = PM.all_units_by_id[dependency_id]
                 dependency_layer = PM.layers[dependency.layer_id]
 
+                # A table and its history are one object in two shapes.
+                if dependent.history_of_table_id == dependency.id or (
+                    dependency.history_of_table_id == dependent.id
+                ):
+                    continue
+
                 allowed_dependency_layers = rules_by_layer.get(dependent_layer.name)
                 if allowed_dependency_layers is None:
                     if dependent_layer.name not in missing_allowed_dependencies:
@@ -203,12 +209,14 @@ class Convention:
             if layer.name in self.convention_config["lm_mapping_layers"]:
                 lm_mapping_layers.append(layer.id)
 
+        # A history table or column with a current-state twin is covered by the
+        # twin's mapping, and an unmapped twin is reported once, as itself.
         for pm_unit in PM.tables.values():
             if (
                 pm_unit.layer_id in lm_mapping_layers
                 and pm_unit.id not in lm_objects_by_pm_id
+                and PM.current_twin(pm_unit) is None
             ):
-                layer_name = PM.layers[pm_unit.layer_id].name
                 issues.append(
                     ConventionBreach(
                         severity=ConventionRuleSeverity(
@@ -216,7 +224,7 @@ class Convention:
                                 "severity"
                             ]
                         ),
-                        message=f"This PM object is not used in LM: {layer_name}.{pm_unit.name}",
+                        message=f"This PM object is not used in LM: {pm_unit.nk}",
                     )
                 )
 
@@ -224,6 +232,7 @@ class Convention:
             if (
                 pm_unit.layer_id in lm_mapping_layers
                 and pm_unit.id not in lm_objects_by_pm_id
+                and PM.current_twin(pm_unit) is None
             ):
                 layer_name = PM.layers[pm_unit.layer_id].name
                 if layer_name in self.convention_config["technical_fields"]:
@@ -232,7 +241,6 @@ class Convention:
                     ]
                     if pm_unit.name in technical_fields:
                         continue
-                table_name = PM.tables[pm_unit.table_id].name
                 issues.append(
                     ConventionBreach(
                         severity=ConventionRuleSeverity(
@@ -240,7 +248,7 @@ class Convention:
                                 "severity"
                             ]
                         ),
-                        message=f"This PM object is not used in LM: {layer_name}.{table_name}.{pm_unit.name}",
+                        message=f"This PM object is not used in LM: {pm_unit.nk}",
                     )
                 )
 

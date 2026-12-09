@@ -14,12 +14,15 @@ from typing import Any
 
 import yaml
 
+from dg_kit.base.physical_model import PhysicalModelError
+from dg_kit.export import DEFAULT_EXPORT_SCOPE, EXPORT_SCOPES
 from dg_kit.export.formats import EXPORT_FORMATS
 
 # Command modules are imported when their command runs, so commands that do not
 # use Notion work without the optional notion-client dependency.
 
 DEFAULT_CONFIG_FILE = "dg_kit.yml"
+DEFAULT_CONVENTION_FILE = "dg_kit.convention.yml"
 LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")
 
 logger = logging.getLogger(__name__)
@@ -50,6 +53,14 @@ def _load_config(config_path: str | None = None) -> dict[str, Any]:
     return config
 
 
+def _add_convention_argument(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--convention",
+        default=str(Path.cwd() / DEFAULT_CONVENTION_FILE),
+        help=f"Path to convention YAML config. Defaults to ./{DEFAULT_CONVENTION_FILE}.",
+    )
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="dg_kit", description="Data Governance Toolkit CLI"
@@ -78,16 +89,22 @@ def build_parser() -> argparse.ArgumentParser:
 
     # dg_kit test --convention ./my_convention.yml
     test = command_parser.add_parser("test", help="Test commands")
-    test.add_argument(
-        "--convention",
-        default=str(Path.cwd() / "dg_kit.convention.yml"),
-        help="Path to convention YAML config. Defaults to ./dg_kit.convention.yml.",
-    )
+    _add_convention_argument(test)
 
     # dg_kit export --format yaml --output ./model.yaml
     export_parser = command_parser.add_parser(
         "export",
-        help="Export the logical model, physical model and business information.",
+        help=(
+            "Export selected models and business information. The models must "
+            "pass the same validation as `dg_kit test`."
+        ),
+    )
+    _add_convention_argument(export_parser)
+    export_parser.add_argument(
+        "--scope",
+        choices=EXPORT_SCOPES,
+        default=DEFAULT_EXPORT_SCOPE,
+        help="Sections to export. Defaults to full (both models and business information).",
     )
     export_parser.add_argument(
         "--format",
@@ -124,14 +141,22 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
-    sys_exit_status = 0
-
     parser = build_parser()
     args = parser.parse_args(argv)
 
     config = _load_config(args.config)
 
     _configure_logging(args.log_level)
+
+    try:
+        return _run(args, config)
+    except PhysicalModelError as error:
+        logger.error(str(error))
+        return 1
+
+
+def _run(args: argparse.Namespace, config: dict[str, Any]) -> int:
+    sys_exit_status = 0
 
     if args.command == "test":
         from dg_kit.commands import test
@@ -142,8 +167,13 @@ def main(argv: list[str] | None = None) -> int:
     elif args.command == "export":
         from dg_kit.commands import export
 
+        convention_config = _load_config(args.convention)
         sys_exit_status = export.run(
-            config, export_format=args.export_format, output=args.output
+            config,
+            convention_config,
+            export_format=args.export_format,
+            output=args.output,
+            scope=args.scope,
         )
 
     elif args.command == "data-catalog":
